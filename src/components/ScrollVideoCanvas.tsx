@@ -37,6 +37,7 @@ export const ScrollVideoCanvas: React.FC<ScrollVideoCanvasProps> = ({
   onReady,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const backdropCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const imagesRef = useRef<Map<number, HTMLImageElement>>(new Map());
   const loadingSetRef = useRef<Set<number>>(new Set());
   const lastDrawnIndexRef = useRef<number>(-1);
@@ -94,16 +95,78 @@ export const ScrollVideoCanvas: React.FC<ScrollVideoCanvasProps> = ({
     const ch = canvas.height;
     const iw = img.naturalWidth;
     const ih = img.naturalHeight;
-
-    // Responsive cover scaling centered on characters (no stretching)
-    const scale = Math.max(cw / iw, ch / ih);
-    const drawW = iw * scale;
-    const drawH = ih * scale;
-    const offsetX = (cw - drawW) * 0.5;
-    const offsetY = (ch - drawH) * 0.48;
+    const viewportAspect = cw / ch;
+    const frameAspect = iw / ih;
+    const isPortraitOrNarrow = window.innerWidth < 768 || viewportAspect < frameAspect;
 
     ctx.clearRect(0, 0, cw, ch);
-    ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
+
+    if (!isPortraitOrNarrow) {
+      // Desktop / Landscape: classic cover mode
+      const scale = Math.max(cw / iw, ch / ih);
+      const drawW = iw * scale;
+      const drawH = ih * scale;
+      const offsetX = (cw - drawW) * 0.5;
+      const offsetY = (ch - drawH) * 0.48;
+      ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
+    } else {
+      // Mobile / Portrait: fast blurred backdrop (cover) + full uncropped frame (contain)
+      if (!backdropCanvasRef.current) {
+        backdropCanvasRef.current = document.createElement('canvas');
+        backdropCanvasRef.current.width = 48;
+        backdropCanvasRef.current.height = 48;
+      }
+      const bCanvas = backdropCanvasRef.current;
+      const bCtx = bCanvas.getContext('2d');
+
+      const coverScale = Math.max(cw / iw, ch / ih);
+      const bgW = iw * coverScale;
+      const bgH = ih * coverScale;
+      const bgX = (cw - bgW) * 0.5;
+      const bgY = (ch - bgH) * 0.5;
+
+      if (bCtx) {
+        // Downsample to 48x48 and upscale smoothly for 60fps cross-browser blur (even on iOS Safari)
+        bCtx.clearRect(0, 0, 48, 48);
+        bCtx.drawImage(img, 0, 0, 48, 48);
+        ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(bCanvas, bgX, bgY, bgW, bgH);
+        ctx.fillStyle = 'rgba(24, 14, 18, 0.42)';
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.filter = 'blur(24px) brightness(0.6)';
+        ctx.drawImage(img, bgX, bgY, bgW, bgH);
+        ctx.restore();
+      }
+
+      // Main frame in contain mode centered cleanly
+      const containScale = Math.min(cw / iw, ch / ih);
+      const fgW = iw * containScale;
+      const fgH = ih * containScale;
+      const fgX = (cw - fgW) * 0.5;
+      const fgY = (ch - fgH) * 0.45;
+
+      ctx.drawImage(img, fgX, fgY, fgW, fgH);
+
+      // Soft top & bottom edge feathering to blend main frame into backdrop
+      const feather = Math.max(18, fgH * 0.08);
+      const topGrad = ctx.createLinearGradient(0, fgY, 0, fgY + feather);
+      topGrad.addColorStop(0, 'rgba(24, 14, 18, 0.48)');
+      topGrad.addColorStop(1, 'rgba(24, 14, 18, 0)');
+      ctx.fillStyle = topGrad;
+      ctx.fillRect(fgX, fgY, fgW, feather);
+
+      const botGrad = ctx.createLinearGradient(0, fgY + fgH - feather, 0, fgY + fgH);
+      botGrad.addColorStop(0, 'rgba(24, 14, 18, 0)');
+      botGrad.addColorStop(1, 'rgba(24, 14, 18, 0.48)');
+      ctx.fillStyle = botGrad;
+      ctx.fillRect(fgX, fgY + fgH - feather, fgW, feather);
+    }
+
     lastDrawnIndexRef.current = targetGlobalIdx;
   }, []);
 
