@@ -1,0 +1,13 @@
+# Dependencies & build output
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Raw source videos (converted frames live in public/frames/)
+raw-videos/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
